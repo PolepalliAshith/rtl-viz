@@ -194,10 +194,19 @@ async function layoutView(v) {
   const children = v.nodes.map((n) => {
     const g = geom(n);
     geoms.set(n.id, g);
-    const lc = n.kind === 'in' || n.kind === 'inout' ? 'FIRST' : n.kind === 'out' ? 'LAST' : undefined;
+    const lc = n.kind === 'in' || n.kind === 'inout' || n.kind === 'stub_in'
+      ? 'FIRST'
+      : n.kind === 'out' || n.kind === 'stub_out'
+        ? 'LAST'
+        : undefined;
+    const partition = lc === 'FIRST' ? 0 : lc === 'LAST' ? 2 : 1;
     return {
       id: n.id, width: g.w, height: g.h,
-      layoutOptions: { 'elk.portConstraints': 'FIXED_POS', ...(lc ? { 'elk.layered.layering.layerConstraint': lc } : {}) },
+      layoutOptions: {
+        'elk.portConstraints': 'FIXED_POS',
+        'elk.partitioning.partition': String(partition),
+        ...(lc ? { 'elk.layered.layering.layerConstraint': lc } : {}),
+      },
       ports: g.ports.map((p) => ({ id: `${n.id}::${p.id}`, x: p.x - 1, y: p.y - 1, width: 2, height: 2, layoutOptions: { 'elk.port.side': p.side } })),
     };
   });
@@ -209,27 +218,103 @@ async function layoutView(v) {
       'elk.algorithm': 'layered',
       'elk.direction': 'RIGHT',
       'elk.edgeRouting': 'ORTHOGONAL',
-      'elk.spacing.nodeNode': '22',
-      'elk.layered.spacing.nodeNodeBetweenLayers': big ? '34' : '46',
-      'elk.spacing.edgeNode': '12',
-      'elk.spacing.edgeEdge': '7',
-      'elk.layered.spacing.edgeNodeBetweenLayers': '12',
-      'elk.layered.spacing.edgeEdgeBetweenLayers': '7',
-      'elk.layered.nodePlacement.strategy': big ? 'LINEAR_SEGMENTS' : 'NETWORK_SIMPLEX',
+      'elk.partitioning.activate': 'true',
+      'elk.spacing.nodeNode': '26',
+      'elk.layered.spacing.nodeNodeBetweenLayers': big ? '44' : '64',
+      'elk.spacing.edgeNode': '16',
+      'elk.spacing.edgeEdge': '9',
+      'elk.layered.spacing.edgeNodeBetweenLayers': '16',
+      'elk.layered.spacing.edgeEdgeBetweenLayers': '9',
+      'elk.layered.nodePlacement.strategy': big ? 'LINEAR_SEGMENTS' : 'BRANDES_KOEPF',
+      'elk.layered.nodePlacement.bk.fixedAlignment': 'BALANCED',
       'elk.layered.crossingMinimization.strategy': 'LAYER_SWEEP',
-      'elk.layered.thoroughness': big ? '3' : '10',
-      'elk.separateConnectedComponents': 'true',
-      'elk.spacing.componentComponent': '40',
-      'elk.padding': '[top=30,left=30,bottom=30,right=30]',
+      'elk.layered.thoroughness': big ? '3' : '12',
+      'elk.separateConnectedComponents': 'false',
+      'elk.padding': '[top=36,left=36,bottom=36,right=36]',
     },
     children, edges,
   };
   const res = await elk.layout(graph);
   const pos = new Map();
   for (const c of res.children) pos.set(c.id, { x: c.x, y: c.y, w: c.width, h: c.height, g: geoms.get(c.id) });
+  // Ensure strict left/right alignment for input and output columns
+  let minInX = Infinity, maxOutRight = -Infinity;
+  for (const n of v.nodes) {
+    const p = pos.get(n.id);
+    if (!p) continue;
+    if (n.kind === 'in' || n.kind === 'inout' || n.kind === 'stub_in') minInX = Math.min(minInX, p.x);
+    if (n.kind === 'out' || n.kind === 'stub_out') maxOutRight = Math.max(maxOutRight, p.x + p.w);
+  }
+  if (Number.isFinite(minInX)) {
+    for (const n of v.nodes) {
+      if (n.kind === 'in' || n.kind === 'inout' || n.kind === 'stub_in') {
+        const p = pos.get(n.id);
+        if (p) p.x = minInX;
+      }
+    }
+  }
+  if (Number.isFinite(maxOutRight)) {
+    for (const n of v.nodes) {
+      if (n.kind === 'out' || n.kind === 'stub_out') {
+        const p = pos.get(n.id);
+        if (p) p.x = maxOutRight - p.w;
+      }
+    }
+  }
   const routes = new Map();
   for (const e of res.edges || []) routes.set(e.id, e.sections || []);
   return { pos, routes, width: res.width, height: res.height };
+}
+
+function portAbsPos(posEntry, pinId, isSrc) {
+  if (!posEntry) return { x: 0, y: 0 };
+  const port = posEntry.g?.ports?.find((p) => p.id === pinId);
+  if (port) return { x: posEntry.x + port.x, y: posEntry.y + port.y };
+  return { x: isSrc ? posEntry.x + posEntry.w : posEntry.x, y: posEntry.y + posEntry.h / 2 };
+}
+
+function orthoSection(a, b) {
+  const dx = b.x - a.x;
+  if (dx >= 12) {
+    const mx = a.x + dx / 2;
+    return [{ startPoint: a, bendPoints: [{ x: mx, y: a.y }, { x: mx, y: b.y }], endPoint: b }];
+  }
+  const stub = 18;
+  const my = (a.y + b.y) / 2 + (Math.abs(a.y - b.y) < 12 ? 32 : 0);
+  return [{
+    startPoint: a,
+    bendPoints: [{ x: a.x + stub, y: a.y }, { x: a.x + stub, y: my }, { x: b.x - stub, y: my }, { x: b.x - stub, y: b.y }],
+    endPoint: b,
+  }];
+}
+
+function routePathD(secs) {
+  let d = '';
+  for (const s of secs) {
+    d += `M${s.startPoint.x},${s.startPoint.y}`;
+    for (const b of s.bendPoints || []) d += `L${b.x},${b.y}`;
+    d += `L${s.endPoint.x},${s.endPoint.y}`;
+  }
+  return d;
+}
+
+function updateEdgeElement(g, e, secs) {
+  if (!g || !secs?.length) return;
+  const d = routePathD(secs);
+  g.querySelectorAll('path.wire, path.wire-hit').forEach((p) => p.setAttribute('d', d));
+  const s0 = secs[0];
+  const p1 = (s0.bendPoints && s0.bendPoints[0]) || s0.endPoint;
+  const mx = s0.startPoint.x + Math.min(14, (p1.x - s0.startPoint.x) / 2), my = s0.startPoint.y;
+  const tick = g.querySelector('path.bustick');
+  if (tick) tick.setAttribute('d', `M${mx - 3},${my + 4}L${mx + 3},${my - 4}`);
+  const bw = g.querySelector('text.buswidth');
+  if (bw) { bw.setAttribute('x', mx + 1); bw.setAttribute('y', my - 8); }
+  const nl = g.querySelector('text.netlabel');
+  if (nl) {
+    const lx = s0.startPoint.x + 6, ly = s0.startPoint.y - (e.width > 1 ? 16 : 6);
+    nl.setAttribute('x', lx + (e.width > 1 ? 10 : 0));
+    nl.setAttribute('y', ly);
+  }
 }
 
 // ------------------------------------------------------------------ rendering
@@ -256,7 +341,7 @@ function render(v, L) {
     const p1 = (s0.bendPoints && s0.bendPoints[0]) || s0.endPoint;
     if (e.width > 1) {
       const mx = s0.startPoint.x + Math.min(14, (p1.x - s0.startPoint.x) / 2), my = s0.startPoint.y;
-      el('path', { d: `M${mx - 3},${my + 4}L${mx + 3},${my - 4}`, stroke: 'var(--bus)', 'stroke-width': 1.2 }, g);
+      el('path', { d: `M${mx - 3},${my + 4}L${mx + 3},${my - 4}`, class: 'bustick', stroke: 'var(--bus)', 'stroke-width': 1.2 }, g);
       text(g, mx + 1, my - 8, String(e.width), 'buswidth');
     }
     if (e.label) {
@@ -502,16 +587,50 @@ function ringOff() { document.getElementById('diveRing')?.remove(); }
 let drag = null;
 wrap.addEventListener('pointerdown', (ev) => {
   if (ev.button !== 0) return;
-  drag = { x: ev.clientX, y: ev.clientY, tx: S.tf.x, ty: S.tf.y, moved: false, target: ev.target, pid: ev.pointerId };
+  const nodeEl = ev.target.closest?.('.node');
+  if (nodeEl && S.layout?.pos?.has(nodeEl.dataset.id)) {
+    const id = nodeEl.dataset.id;
+    const p = S.layout.pos.get(id);
+    drag = { kind: 'node', id, el: nodeEl, x: ev.clientX, y: ev.clientY, nx: p.x, ny: p.y, moved: false, target: ev.target, pid: ev.pointerId };
+    return;
+  }
+  drag = { kind: 'pan', x: ev.clientX, y: ev.clientY, tx: S.tf.x, ty: S.tf.y, moved: false, target: ev.target, pid: ev.pointerId };
 });
 wrap.addEventListener('pointermove', (ev) => {
   if (!drag) return;
   const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
-  if (!drag.moved && Math.hypot(dx, dy) > 3) { drag.moved = true; wrap.classList.add('panning'); try { wrap.setPointerCapture(drag.pid); } catch {} }
-  if (drag.moved) setTf({ ...S.tf, x: drag.tx + dx, y: drag.ty + dy });
+  if (!drag.moved && Math.hypot(dx, dy) > 3) {
+    drag.moved = true;
+    if (drag.kind === 'node') drag.el.classList.add('dragging');
+    else wrap.classList.add('panning');
+    try { wrap.setPointerCapture(drag.pid); } catch {}
+  }
+  if (!drag.moved) return;
+  if (drag.kind === 'node') {
+    const p = S.layout.pos.get(drag.id);
+    if (!p) return;
+    p.x = drag.nx + dx / S.tf.k;
+    p.y = drag.ny + dy / S.tf.k;
+    drag.el.setAttribute('transform', `translate(${p.x},${p.y})`);
+    // Reroute all edges connected to this node
+    const edgeEls = new Map();
+    document.querySelectorAll('.edge').forEach((elE) => edgeEls.set(elE.dataset.id, elE));
+    for (const e of S.view.edges) {
+      if (e.src !== drag.id && e.dst !== drag.id) continue;
+      const a = portAbsPos(S.layout.pos.get(e.src), e.srcPin, true);
+      const b = portAbsPos(S.layout.pos.get(e.dst), e.dstPin, false);
+      const secs = orthoSection(a, b);
+      S.layout.routes.set(e.id, secs);
+      updateEdgeElement(edgeEls.get(e.id), e, secs);
+    }
+  } else {
+    setTf({ ...S.tf, x: drag.tx + dx, y: drag.ty + dy });
+  }
 });
 wrap.addEventListener('pointerup', (ev) => {
-  const d = drag; drag = null; wrap.classList.remove('panning');
+  const d = drag; drag = null;
+  wrap.classList.remove('panning');
+  if (d?.el) d.el.classList.remove('dragging');
   if (!d || d.moved) return;
   const tgt = d.target && d.target.closest ? d.target : ev.target;
   const nodeEl = tgt.closest?.('.node');

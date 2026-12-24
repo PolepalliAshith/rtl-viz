@@ -67,8 +67,18 @@ export function setProgressCallback(fn) { onProgress = fn; }
 export function setFiles(filesObj) { currentFiles = { ...filesObj }; currentSession = null; }
 export function getFiles() { return { ...currentFiles }; }
 
-function sanitize(src) {
-  return src.replace(/\bendmodule\s*;/g, 'endmodule');
+function sanitize(src, knownIncludes = null) {
+  let out = src.replace(/\bendmodule\s*;/g, 'endmodule');
+  if (knownIncludes) {
+    out = out.replace(/(`include\s+")([^"]+)(")/g, (m, pre, incPath, post) => {
+      const base = incPath.split(/[\\/]/).pop();
+      if ((incPath.includes('/') || incPath.includes('\\')) && knownIncludes.has(base)) {
+        return `${pre}${base}${post}`;
+      }
+      return m;
+    });
+  }
+  return out;
 }
 
 function moduleNames(src) {
@@ -120,8 +130,9 @@ async function synthesizeBrowser(filesObj, { top, defines = [] } = {}) {
   const names = Object.keys(filesObj).sort();
   if (!names.length) throw new Error('No Verilog/SystemVerilog files loaded.');
 
+  const knownIncludes = new Set(names.map((n) => n.split('/').pop()));
   names.forEach((name, i) => {
-    const text = sanitize(filesObj[name]);
+    const text = sanitize(filesObj[name], knownIncludes);
     const ext = name.toLowerCase().endsWith('.sv') || name.toLowerCase().endsWith('.svh') ? '.sv' : '.v';
     const isHdr = /\.(vh|svh)$/i.test(name);
     const base = name.split('/').pop();

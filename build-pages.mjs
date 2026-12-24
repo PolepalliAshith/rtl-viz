@@ -31,5 +31,10 @@ for (const f of fs.readdirSync(yosysGen)) {
   }
 }
 
+const ver = Date.now().toString(36);
+const htmlPath = 'index.html';
+const html = fs.readFileSync(htmlPath, 'utf8').replace(/src="dist\/app\.js(?:\?v=[^"]*)?"/, `src="dist/app.js?v=${ver}"`);
+fs.writeFileSync(htmlPath, html);
+
 const sz = (fs.statSync('dist/app.js').size / 1024).toFixed(0);
-console.log('Built dist/app.js', sz + ' KiB + copied Yosys WASM assets');
+console.log(`Built dist/app.js ${sz} KiB (v=${ver}) + copied Yosys WASM assets`);

@@ -1058,6 +1058,23 @@ $('#fileInput').onchange = async (ev) => {
   for (const f of files) obj[f.name] = await f.text();
   setFiles(obj);
   $('#pathInput').value = files.map((f) => f.name).join(', ');
+  ev.target.value = '';
+  await load({ top: '' });
+};
+$('#dirInput').onchange = async (ev) => {
+  const RTL_EXT = /\.(v|sv|vh|svh|vlog|verilog)$/i;
+  const files = [...(ev.target.files || [])].filter((f) => RTL_EXT.test(f.name));
+  if (!files.length) {
+    showOverlay('<div class="msg"><h3>No RTL files found</h3><p>The selected folder contains no <code>.v</code>/<code>.sv</code>/<code>.vh</code>/<code>.svh</code> files.</p></div>');
+    ev.target.value = '';
+    return;
+  }
+  const obj = {};
+  for (const f of files) obj[f.webkitRelativePath || f.name] = await f.text();
+  const rootName = (files[0].webkitRelativePath || '').split('/')[0] || 'folder';
+  setFiles(obj);
+  $('#pathInput').value = `${rootName} (${files.length} files)`;
+  ev.target.value = '';
   await load({ top: '' });
 };
 $('#pasteBtn').onclick = () => {
@@ -1076,12 +1093,14 @@ $('#pasteLoad').onclick = async () => {
   $('#pasteModal').style.display = 'none';
   await load({ top: '' });
 };
-async function fetchFromUrl(rawUrl, { includeTb = false } = {}) {
+async function fetchFromUrl(rawUrl, { includeTb = false, token = '' } = {}) {
   const url = rawUrl.trim();
   if (!url) throw new Error('Enter a GitHub or raw source URL.');
 
   const TB_RE = /(^|[_\-.])(tb|testbench|test|tests|bench|sim)([_\-.]|$)|^tb|_tb$/i;
   const RTL_EXT = /\.(v|sv|vh|svh|vlog|verilog)$/i;
+  const MAX_URL_FILES = 150;
+  const apiHeaders = token ? { Authorization: `Bearer ${token.trim()}` } : {};
 
   // Case 1: GitHub single file URL (blob)
   const blobMatch = /^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/blob\/([^/]+)\/(.+)$/.exec(url);
@@ -1100,12 +1119,12 @@ async function fetchFromUrl(rawUrl, { includeTb = false } = {}) {
     const [, owner, repo, branchArg, subPath = ''] = repoMatch;
     let ref = branchArg;
     if (!ref) {
-      const infoRes = await fetch(`https://api.github.com/repos/${owner}/${repo}`);
-      if (!infoRes.ok) throw new Error(`GitHub repo lookup failed (${infoRes.status}). Make sure the repo is public.`);
+      const infoRes = await fetch(`https://api.github.com/repos/${owner}/${repo}`, { headers: apiHeaders });
+      if (!infoRes.ok) throw new Error(`GitHub repo lookup failed (${infoRes.status}). Make sure the repo is public (or add a GitHub token).`);
       const info = await infoRes.json();
       ref = info.default_branch || 'main';
     }
-    const treeRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/git/trees/${encodeURIComponent(ref)}?recursive=1`);
+    const treeRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/git/trees/${encodeURIComponent(ref)}?recursive=1`, { headers: apiHeaders });
     if (!treeRes.ok) throw new Error(`Failed to list repo files (${treeRes.status}).`);
     const treeData = await treeRes.json();
     const prefix = subPath ? subPath.replace(/\/+$/, '') + '/' : '';
@@ -1125,10 +1144,10 @@ async function fetchFromUrl(rawUrl, { includeTb = false } = {}) {
       }
     }
     const totalFound = candidates.length;
-    candidates = candidates.slice(0, 60);
+    candidates = candidates.slice(0, MAX_URL_FILES);
     if (!candidates.length) throw new Error('No .v/.sv RTL files found at that GitHub path.');
 
-    const truncNote = totalFound > 60 ? ` (first 60 of ${totalFound}; point at a subfolder URL for better results)` : '';
+    const truncNote = totalFound > MAX_URL_FILES ? ` (first ${MAX_URL_FILES} of ${totalFound}; point at a subfolder URL for better results)` : '';
     showOverlay(`<div class="msg"><span class="spinner"></span>Downloading ${candidates.length} file(s) from <b>${esc(owner)}/${esc(repo)}</b>${esc(truncNote)}…</div>`);
     const files = {};
     await Promise.all(candidates.map(async (entry) => {
@@ -1158,7 +1177,10 @@ $('#urlLoad').onclick = async () => {
   errEl.style.display = 'none';
   $('#urlLoad').disabled = true;
   try {
-    const { files, label } = await fetchFromUrl($('#urlInput').value, { includeTb: $('#urlIncludeTb').checked });
+    const { files, label } = await fetchFromUrl($('#urlInput').value, {
+      includeTb: $('#urlIncludeTb').checked,
+      token: $('#urlToken').value,
+    });
     setFiles(files);
     $('#pathInput').value = label;
     $('#urlModal').style.display = 'none';
@@ -1178,6 +1200,9 @@ $('#themeBtn').onclick = () => {
   applyCtx({ theme: next });
 };
 (async () => {
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
   applyCtx(app.getHostContext());
   const q = new URLSearchParams(location.search);
   const urlParam = q.get('url');

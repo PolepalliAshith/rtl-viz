@@ -204,8 +204,10 @@ svg#canvas { width: 100%; height: 100%; display: block; user-select: none; }
     <div class="brand"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>RTL Viewer</div>
     <input id="pathInput" type="hidden" value="16-bit Ripple Adder" />
     <select id="exampleSel" title="Load example design"></select>
-    <label for="fileInput" style="display:inline-flex;align-items:center;cursor:pointer;background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:4px 9px;">Upload .v/.sv</label>
+    <label for="fileInput" style="display:inline-flex;align-items:center;cursor:pointer;background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:4px 9px;">Upload Files</label>
     <input id="fileInput" type="file" multiple accept=".v,.sv,.vh,.svh,.vlog,.verilog" style="display:none" />
+    <label for="dirInput" style="display:inline-flex;align-items:center;cursor:pointer;background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:4px 9px;">Upload Folder</label>
+    <input id="dirInput" type="file" webkitdirectory multiple style="display:none" />
     <button id="urlBtn">From URL</button>
     <button id="pasteBtn">Paste RTL</button>
     <select id="topSel" title="Top module"><option value="">auto top</option></select>
@@ -261,6 +263,7 @@ svg#canvas { width: 100%; height: 100%; display: block; user-select: none; }
       Paste a public GitHub repo URL, folder URL (<code>.../tree/main/rtl</code>), file URL (<code>.../blob/main/top.sv</code>), or direct raw <code>.v</code>/<code>.sv</code> URL.
     </div>
     <input id="urlInput" type="text" placeholder="https://github.com/owner/repo" spellcheck="false" style="width:100%;" />
+    <input id="urlToken" type="text" placeholder="Optional GitHub token (for private repos or higher rate limits)" spellcheck="false" autocomplete="off" style="width:100%;font-size:11px;" />
     <label style="display:flex;align-items:center;gap:6px;color:var(--fg2);cursor:pointer;">
       <input id="urlIncludeTb" type="checkbox" /> Include testbench files (<code>tb_*</code>, <code>*_tb</code>)
     </label>
@@ -271,6 +274,6 @@ svg#canvas { width: 100%; height: 100%; display: block; user-select: none; }
     </div>
   </div>
 </div>
-<script type="module" src="dist/app.js?v=my16222b"></script>
+<script type="module" src="dist/app.js?v=my18kfkj"></script>
 </body>
 </html>

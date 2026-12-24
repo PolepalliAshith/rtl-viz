@@ -1,9 +1,6 @@
-// 100% client-side RTL synthesis engine powered by @yowasp/yosys (WebAssembly).
-import { runYosys } from '@yowasp/yosys';
+// 100% client-side RTL engine: delegates Yosys WASM elaboration to a Web Worker
+// so the UI thread stays responsive and can cancel/timeout runaway designs.
 import { buildView, summarize } from './graph.mjs';
-
-const decoder = new TextDecoder();
-const MAX_LOG = 256 * 1024;
 
 export const EXAMPLES = {
   '16-bit Ripple Adder': {
@@ -59,166 +56,70 @@ endmodule
   },
 };
 
+const SYNTH_TIMEOUT_MS = 60_000;
 let currentFiles = { ...EXAMPLES['16-bit Ripple Adder'] };
 let currentSession = null;
 let onProgress = null;
+let worker = null;
+let reqId = 0;
 
 export function setProgressCallback(fn) { onProgress = fn; }
 export function setFiles(filesObj) { currentFiles = { ...filesObj }; currentSession = null; }
 export function getFiles() { return { ...currentFiles }; }
 
-function sanitize(src, knownIncludes = null) {
-  let out = src.replace(/\bendmodule\s*;/g, 'endmodule');
-  if (knownIncludes) {
-    out = out.replace(/(`include\s+")([^"]+)(")/g, (m, pre, incPath, post) => {
-      const base = incPath.split(/[\\/]/).pop();
-      if ((incPath.includes('/') || incPath.includes('\\')) && knownIncludes.has(base)) {
-        return `${pre}${base}${post}`;
+function getWorker() {
+  if (!worker) {
+    const v = new URL(import.meta.url).searchParams.get('v') || '';
+    const wUrl = v ? `dist/synth-worker.js?v=${encodeURIComponent(v)}` : 'dist/synth-worker.js';
+    worker = new Worker(wUrl, { type: 'module' });
+  }
+  return worker;
+}
+
+function runWorker(filesObj, opts = {}) {
+  return new Promise((resolve, reject) => {
+    const w = getWorker();
+    const id = ++reqId;
+    let settled = false;
+    const cleanup = () => {
+      clearTimeout(timer);
+      w.removeEventListener('message', onMsg);
+      w.removeEventListener('error', onErr);
+    };
+    const onMsg = (ev) => {
+      const m = ev.data;
+      if (!m || m.id !== id || settled) return;
+      if (m.type === 'progress') {
+        if (onProgress) onProgress(m.msg);
+        return;
       }
-      return m;
-    });
-  }
-  return out;
-}
-
-function moduleNames(src) {
-  const out = [];
-  const re = /^\s*(?:module|macromodule)\s+(?:automatic\s+|static\s+)?([A-Za-z_][\w$]*)/gm;
-  const noComments = src.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' ')).replace(/\/\/.*$/gm, '');
-  let m;
-  while ((m = re.exec(noComments))) out.push(m[1]);
-  return out;
-}
-
-function firstError(log) {
-  // eslint-disable-next-line no-control-regex
-  log = log.replace(/\x1B\[[0-9;]*m/g, '');
-  const lines = log.split(/\r?\n/).filter((l) => /ERROR/.test(l));
-  return (lines[0] || log.trim().split(/\r?\n/).slice(-3).join(' ')).trim();
-}
-
-async function yosys(script, tree) {
-  let log = '';
-  const sink = (b) => {
-    if (!b || log.length >= MAX_LOG) return;
-    log += typeof b === 'string' ? b : decoder.decode(b, { stream: true });
-    if (log.length > MAX_LOG) log = log.slice(0, MAX_LOG) + '\n[log truncated]';
-  };
-  try {
-    const out = await runYosys(['-q', '-p', script], tree, {
-      stdout: sink,
-      stderr: sink,
-      decodeASCII: false,
-      fetchProgress: ({ totalLength, doneLength }) => {
-        if (onProgress && totalLength) {
-          onProgress(`Loading Yosys WASM… ${Math.round((100 * doneLength) / totalLength)}%`);
-        }
-      },
-    });
-    return { ok: true, out, log };
-  } catch (e) {
-    return { ok: false, out: e.files || {}, log: log || String(e?.message || e) };
-  }
-}
-
-async function synthesizeBrowser(filesObj, { top, defines = [] } = {}) {
-  const entries = [];
-  const fileMap = {};
-  const srcTree = {};
-  const incTree = {};
-  const warnings = [];
-  const names = Object.keys(filesObj).sort();
-  if (!names.length) throw new Error('No Verilog/SystemVerilog files loaded.');
-
-  const knownIncludes = new Set(names.map((n) => n.split('/').pop()));
-  names.forEach((name, i) => {
-    const text = sanitize(filesObj[name], knownIncludes);
-    const ext = name.toLowerCase().endsWith('.sv') || name.toLowerCase().endsWith('.svh') ? '.sv' : '.v';
-    const isHdr = /\.(vh|svh)$/i.test(name);
-    const base = name.split('/').pop();
-    if (isHdr) { incTree[base] = text; return; }
-    const vname = `f${i}${ext}`;
-    srcTree[vname] = text;
-    fileMap[`src/${vname}`] = name;
-    incTree[base] = text;
-    entries.push(`src/${vname}`);
-  });
-
-  if (!entries.length) throw new Error('No synthesizable .v/.sv source files found.');
-
-  const defs = defines.map((d) => ` -D${d}`).join('');
-  const readCmd = (v) => `read_verilog -sv -overwrite${defs} -Iinc ${v}`;
-  const tree = { src: srcTree, inc: incTree };
-
-  // Sort package files first so Yosys sees definitions before references where supported
-  entries.sort((a, b) => {
-    const ap = /pkg\.s?v$/i.test(fileMap[a]) ? 0 : 1;
-    const bp = /pkg\.s?v$/i.test(fileMap[b]) ? 0 : 1;
-    return ap - bp || a.localeCompare(b);
-  });
-
-  if (onProgress) onProgress('Checking files with Yosys…');
-  let good = [...entries];
-  const probe = await yosys(good.map(readCmd).join('; '), tree);
-  if (!probe.ok) {
-    const keep = [];
-    for (const e of good) {
-      const r = await yosys(readCmd(e), tree);
-      if (r.ok) keep.push(e);
-      else {
-        const msg = firstError(r.log).replace(/src\/f\d+\.s?v/g, fileMap[e]);
-        warnings.push(`Could not parse ${fileMap[e]}: ${msg}`);
+      if (m.type === 'done') {
+        settled = true;
+        cleanup();
+        if (m.ok) resolve(m.result);
+        else reject(new Error(m.error));
       }
-    }
-    good = keep;
-    if (!good.length) {
-      const hasImport = warnings.some((w) => /TOK_IMPORT|import\b/i.test(w));
-      const hint = hasImport
-        ? '\n\nNote: This repo uses SystemVerilog package imports in module headers (e.g. `module foo import pkg::*; (...)`), which the bundled Yosys WASM `read_verilog -sv` frontend does not support. Try a Verilog/basic-SV subfolder or file, or preprocess with Slang/Synlig first.'
-        : '';
-      throw new Error(`No file could be parsed.\n${warnings.slice(0, 12).join('\n')}${warnings.length > 12 ? `\n… and ${warnings.length - 12} more` : ''}${hint}`);
-    }
-  }
-
-  if (onProgress) onProgress('Elaborating with Yosys…');
-  const hier = top ? `hierarchy -check -top ${top}` : 'hierarchy -auto-top';
-  const script = [
-    ...good.map(readCmd),
-    hier,
-    'proc',
-    'opt_clean -purge',
-    'write_json rtl.json',
-    'memory_map',
-    'techmap',
-    'opt -fast -purge',
-    'write_json gate.json',
-  ].join('; ');
-
-  const r = await yosys(script, tree);
-  if (!r.ok) {
-    const msg = firstError(r.log).replace(/src\/f\d+\.s?v/g, (v) => fileMap[v] || v);
-    throw new Error(`Yosys elaboration failed: ${msg}`);
-  }
-
-  const decodeJson = (v) => JSON.parse(typeof v === 'string' ? v : decoder.decode(v));
-  const rtl = decodeJson(r.out['rtl.json']);
-  const gate = decodeJson(r.out['gate.json']);
-
-  let topName = top;
-  for (const [n, m] of Object.entries(rtl.modules)) {
-    if (m.attributes && (m.attributes.top === '00000000000000000000000000000001' || m.attributes.top === 1)) topName = n;
-  }
-  if (!topName) topName = Object.keys(rtl.modules)[0];
-  if (!topName) throw new Error('No Verilog/SystemVerilog modules found.');
-
-  const allMods = [...new Set(entries.map((v) => srcTree[v.slice(4)]).flatMap(moduleNames))];
-  const candidates = allMods.filter((m) => rtl.modules[m]);
-
-  // eslint-disable-next-line no-control-regex
-  const clean = (l) => l.replace(/\x1B\[[0-9;]*m/g, '').trim().replace(/src\/f\d+\.s?v/g, (v) => fileMap[v] || v);
-  for (const line of r.log.split(/\r?\n/)) if (/Warning/i.test(line)) warnings.push(clean(line));
-
-  return { rtl, gate, top: topName, candidates, fileMap, files: names, root: 'browser', warnings: [...new Set(warnings)].slice(0, 50) };
+    };
+    const onErr = (err) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      worker?.terminate();
+      worker = null;
+      reject(new Error(err?.message || 'Yosys worker crashed'));
+    };
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      worker?.terminate();
+      worker = null;
+      reject(new Error(`RTL elaboration timed out after ${Math.round(SYNTH_TIMEOUT_MS / 1000)}s. Try a smaller subfolder or single module.`));
+    }, SYNTH_TIMEOUT_MS);
+    w.addEventListener('message', onMsg);
+    w.addEventListener('error', onErr);
+    w.postMessage({ id, filesObj, top: opts.top || undefined, defines: opts.defines || [] });
+  });
 }
 
 function defaultLevel(s, mod) {
@@ -230,7 +131,7 @@ export async function localCall(name, args = {}) {
   try {
     if (name === 'rtl_load') {
       const t0 = Date.now();
-      const s = await synthesizeBrowser(currentFiles, { top: args.top || undefined, defines: args.defines });
+      const s = await runWorker(currentFiles, { top: args.top || undefined, defines: args.defines });
       s.path = args.path || 'browser';
       s.opts = { top: args.top || undefined };
       s.summary = summarize(s);

@@ -957,6 +957,90 @@ $('#pasteLoad').onclick = async () => {
   $('#pasteModal').style.display = 'none';
   await load({ top: '' });
 };
+async function fetchFromUrl(rawUrl, { includeTb = false } = {}) {
+  const url = rawUrl.trim();
+  if (!url) throw new Error('Enter a GitHub or raw source URL.');
+
+  const TB_RE = /(^|[_\-.])(tb|testbench|test|tests|bench|sim)([_\-.]|$)|^tb|_tb$/i;
+  const RTL_EXT = /\.(v|sv|vh|svh|vlog|verilog)$/i;
+
+  // Case 1: GitHub single file URL (blob)
+  const blobMatch = /^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/blob\/([^/]+)\/(.+)$/.exec(url);
+  if (blobMatch) {
+    const [, owner, repo, ref, filePath] = blobMatch;
+    const raw = `https://raw.githubusercontent.com/${owner}/${repo}/${ref}/${filePath}`;
+    const res = await fetch(raw);
+    if (!res.ok) throw new Error(`Failed to fetch file (${res.status}). Make sure the repository is public.`);
+    const name = filePath.split('/').pop();
+    return { files: { [name]: await res.text() }, label: `${owner}/${repo}/${filePath}` };
+  }
+
+  // Case 2: GitHub repo or folder URL
+  const repoMatch = /^https?:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git)?(?:\/tree\/([^/]+)(?:\/(.*))?)?\/?$/.exec(url);
+  if (repoMatch) {
+    const [, owner, repo, branchArg, subPath = ''] = repoMatch;
+    let ref = branchArg;
+    if (!ref) {
+      const infoRes = await fetch(`https://api.github.com/repos/${owner}/${repo}`);
+      if (!infoRes.ok) throw new Error(`GitHub repo lookup failed (${infoRes.status}). Make sure the repo is public.`);
+      const info = await infoRes.json();
+      ref = info.default_branch || 'main';
+    }
+    const treeRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/git/trees/${encodeURIComponent(ref)}?recursive=1`);
+    if (!treeRes.ok) throw new Error(`Failed to list repo files (${treeRes.status}).`);
+    const treeData = await treeRes.json();
+    const prefix = subPath ? subPath.replace(/\/+$/, '') + '/' : '';
+    let candidates = (treeData.tree || [])
+      .filter((e) => e.type === 'blob' && RTL_EXT.test(e.path) && (!prefix || e.path.startsWith(prefix)));
+    if (!includeTb) {
+      candidates = candidates.filter((e) => !TB_RE.test(e.path.split('/').pop().replace(/\.[^.]+$/, '')));
+    }
+    candidates = candidates.slice(0, 60);
+    if (!candidates.length) throw new Error('No .v/.sv RTL files found at that GitHub path.');
+
+    showOverlay(`<div class="msg"><span class="spinner"></span>Downloading ${candidates.length} file(s) from <b>${esc(owner)}/${esc(repo)}</b>…</div>`);
+    const files = {};
+    await Promise.all(candidates.map(async (entry) => {
+      const r = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/${ref}/${entry.path}`);
+      if (!r.ok) throw new Error(`Failed to fetch ${entry.path} (${r.status})`);
+      files[entry.path] = await r.text();
+    }));
+    return { files, label: `${owner}/${repo}${subPath ? '/' + subPath : ''}` };
+  }
+
+  // Case 3: Direct raw file URL
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Failed to fetch URL (${res.status}).`);
+  const name = url.split('?')[0].split('/').pop() || 'design.sv';
+  return { files: { [name]: await res.text() }, label: name };
+}
+
+$('#urlBtn').onclick = () => {
+  $('#urlError').style.display = 'none';
+  $('#urlModal').style.display = 'flex';
+  $('#urlInput').focus();
+};
+$('#urlCancel').onclick = () => { $('#urlModal').style.display = 'none'; };
+$('#urlInput').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') $('#urlLoad').click(); });
+$('#urlLoad').onclick = async () => {
+  const errEl = $('#urlError');
+  errEl.style.display = 'none';
+  $('#urlLoad').disabled = true;
+  try {
+    const { files, label } = await fetchFromUrl($('#urlInput').value, { includeTb: $('#urlIncludeTb').checked });
+    setFiles(files);
+    $('#pathInput').value = label;
+    $('#urlModal').style.display = 'none';
+    await load({ top: '' });
+  } catch (e) {
+    showOverlay('');
+    errEl.textContent = String(e?.message || e);
+    errEl.style.display = 'block';
+  } finally {
+    $('#urlLoad').disabled = false;
+  }
+};
+
 $('#themeBtn').onclick = () => {
   const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
   localStorage.setItem('rtlviz-theme', next);
@@ -964,6 +1048,21 @@ $('#themeBtn').onclick = () => {
 };
 (async () => {
   applyCtx(app.getHostContext());
+  const q = new URLSearchParams(location.search);
+  const urlParam = q.get('url');
+  if (urlParam) {
+    $('#urlInput').value = urlParam;
+    try {
+      const { files, label } = await fetchFromUrl(urlParam, { includeTb: q.get('tb') === '1' });
+      setFiles(files);
+      $('#pathInput').value = label;
+      await load({ top: q.get('top') || '' });
+      return;
+    } catch (e) {
+      showOverlay(`<div class="msg"><h3>Failed to load URL</h3><p style="white-space:pre-wrap">${esc(e?.message || e)}</p></div>`);
+      return;
+    }
+  }
   setFiles(EXAMPLES[exSel.value]);
   await load({ top: '' });
 })();

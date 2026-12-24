@@ -204,6 +204,7 @@ svg#canvas { width: 100%; height: 100%; display: block; user-select: none; }
     <select id="exampleSel" title="Load example design"></select>
     <label for="fileInput" style="display:inline-flex;align-items:center;cursor:pointer;background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:4px 9px;">Upload .v/.sv</label>
     <input id="fileInput" type="file" multiple accept=".v,.sv,.vh,.svh,.vlog,.verilog" style="display:none" />
+    <button id="urlBtn">From URL</button>
     <button id="pasteBtn">Paste RTL</button>
     <select id="topSel" title="Top module"><option value="">auto top</option></select>
     <button id="loadBtn" class="primary">Elaborate</button>
@@ -248,6 +249,23 @@ svg#canvas { width: 100%; height: 100%; display: block; user-select: none; }
     <div style="display:flex;gap:8px;justify-content:flex-end;">
       <button id="pasteCancel">Cancel</button>
       <button id="pasteLoad" class="primary">Elaborate</button>
+    </div>
+  </div>
+</div>
+<div id="urlModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:100;align-items:center;justify-content:center;padding:20px;">
+  <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:16px;width:min(560px,95vw);display:flex;flex-direction:column;gap:10px;box-shadow:0 12px 40px rgba(0,0,0,.25);">
+    <b>Load RTL from GitHub / Source URL</b>
+    <div style="color:var(--fg2);line-height:1.45;">
+      Paste a public GitHub repo URL, folder URL (<code>.../tree/main/rtl</code>), file URL (<code>.../blob/main/top.sv</code>), or direct raw <code>.v</code>/<code>.sv</code> URL.
+    </div>
+    <input id="urlInput" type="text" placeholder="https://github.com/owner/repo" spellcheck="false" style="width:100%;" />
+    <label style="display:flex;align-items:center;gap:6px;color:var(--fg2);cursor:pointer;">
+      <input id="urlIncludeTb" type="checkbox" /> Include testbench files (<code>tb_*</code>, <code>*_tb</code>)
+    </label>
+    <div id="urlError" style="color:var(--danger);font-size:11px;display:none;"></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;">
+      <button id="urlCancel">Cancel</button>
+      <button id="urlLoad" class="primary">Fetch &amp; Elaborate</button>
     </div>
   </div>
 </div>

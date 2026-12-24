@@ -1114,10 +1114,12 @@ async function fetchFromUrl(rawUrl, { includeTb = false } = {}) {
     if (!includeTb) {
       candidates = candidates.filter((e) => !TB_RE.test(e.path.split('/').pop().replace(/\.[^.]+$/, '')));
     }
+    const totalFound = candidates.length;
     candidates = candidates.slice(0, 60);
     if (!candidates.length) throw new Error('No .v/.sv RTL files found at that GitHub path.');
 
-    showOverlay(`<div class="msg"><span class="spinner"></span>Downloading ${candidates.length} file(s) from <b>${esc(owner)}/${esc(repo)}</b>…</div>`);
+    const truncNote = totalFound > 60 ? ` (first 60 of ${totalFound}; point at a subfolder URL for better results)` : '';
+    showOverlay(`<div class="msg"><span class="spinner"></span>Downloading ${candidates.length} file(s) from <b>${esc(owner)}/${esc(repo)}</b>${esc(truncNote)}…</div>`);
     const files = {};
     await Promise.all(candidates.map(async (entry) => {
       const r = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/${ref}/${entry.path}`);

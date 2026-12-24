@@ -139,10 +139,40 @@ async function synthesizeBrowser(filesObj, { top, defines = [] } = {}) {
   const readCmd = (v) => `read_verilog -sv -overwrite${defs} -Iinc ${v}`;
   const tree = { src: srcTree, inc: incTree };
 
+  // Sort package files first so Yosys sees definitions before references where supported
+  entries.sort((a, b) => {
+    const ap = /pkg\.s?v$/i.test(fileMap[a]) ? 0 : 1;
+    const bp = /pkg\.s?v$/i.test(fileMap[b]) ? 0 : 1;
+    return ap - bp || a.localeCompare(b);
+  });
+
+  if (onProgress) onProgress('Checking files with Yosys…');
+  let good = [...entries];
+  const probe = await yosys(good.map(readCmd).join('; '), tree);
+  if (!probe.ok) {
+    const keep = [];
+    for (const e of good) {
+      const r = await yosys(readCmd(e), tree);
+      if (r.ok) keep.push(e);
+      else {
+        const msg = firstError(r.log).replace(/src\/f\d+\.s?v/g, fileMap[e]);
+        warnings.push(`Could not parse ${fileMap[e]}: ${msg}`);
+      }
+    }
+    good = keep;
+    if (!good.length) {
+      const hasImport = warnings.some((w) => /TOK_IMPORT|import\b/i.test(w));
+      const hint = hasImport
+        ? '\n\nNote: This repo uses SystemVerilog package imports in module headers (e.g. `module foo import pkg::*; (...)`), which the bundled Yosys WASM `read_verilog -sv` frontend does not support. Try a Verilog/basic-SV subfolder or file, or preprocess with Slang/Synlig first.'
+        : '';
+      throw new Error(`No file could be parsed.\n${warnings.slice(0, 12).join('\n')}${warnings.length > 12 ? `\n… and ${warnings.length - 12} more` : ''}${hint}`);
+    }
+  }
+
   if (onProgress) onProgress('Elaborating with Yosys…');
   const hier = top ? `hierarchy -check -top ${top}` : 'hierarchy -auto-top';
   const script = [
-    ...entries.map(readCmd),
+    ...good.map(readCmd),
     hier,
     'proc',
     'opt_clean -purge',

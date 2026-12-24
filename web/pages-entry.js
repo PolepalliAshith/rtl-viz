@@ -1114,6 +1114,16 @@ async function fetchFromUrl(rawUrl, { includeTb = false } = {}) {
     if (!includeTb) {
       candidates = candidates.filter((e) => !TB_RE.test(e.path.split('/').pop().replace(/\.[^.]+$/, '')));
     }
+    // When loading a repo root (no subfolder specified), prefer rtl/ or src/ over boards/sim/verif/examples
+    if (!prefix) {
+      const rtlDir = candidates.filter((e) => /^(rtl|src|hdl)\//i.test(e.path));
+      if (rtlDir.length) {
+        candidates = rtlDir;
+      } else {
+        const filtered = candidates.filter((e) => !/^(boards?|sim|verif|verification|tb|tests?|bench|examples?|fpga|syn)\//i.test(e.path));
+        if (filtered.length) candidates = filtered;
+      }
+    }
     const totalFound = candidates.length;
     candidates = candidates.slice(0, 60);
     if (!candidates.length) throw new Error('No .v/.sv RTL files found at that GitHub path.');

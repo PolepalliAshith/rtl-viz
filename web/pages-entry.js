@@ -2,6 +2,7 @@
 import { localCall, setFiles, getFiles, EXAMPLES, setProgressCallback } from './browser-engine.js';
 import ELK from 'elkjs/lib/elk.bundled.js';
 import { parseGDS, buildPhysicalFromNetlist, mountPhysicalView } from './physical-view.js';
+import { mountSynthView, mountCTSView, mountSTAView } from './flow-views.js';
 
 const $ = (s) => document.querySelector(s);
 const NS = 'http://www.w3.org/2000/svg';
@@ -676,7 +677,8 @@ window.addEventListener('keydown', (ev) => {
   else if (ev.key === 'Escape') select(null);
   else if (ev.key === 'Enter' && S.sel) { const n = S.view.nodes.find((x) => x.id === S.sel); if (canDive(n)) dive(n); }
   else if (ev.key === '1') setLevel('block'); else if (ev.key === '2') setLevel('rtl'); else if (ev.key === '3') setLevel('gate');
-  else if (ev.key === '4') setLevel('floorplan'); else if (ev.key === '5') setLevel('layout3d');
+  else if (ev.key === '4') setLevel('synth'); else if (ev.key === '5') setLevel('floorplan');
+  else if (ev.key === '6') setLevel('cts'); else if (ev.key === '7') setLevel('sta'); else if (ev.key === '8') setLevel('layout3d');
 });
 window.addEventListener('resize', () => { if (S.layout) fitAll(); });
 
@@ -747,12 +749,41 @@ async function show({ enterFrom, focusNode } = {}) {
   const physWrap = $('#physWrap');
   const destroyPhys = () => {
     if (S.physInstance) { S.physInstance.destroy(); S.physInstance = null; }
-    physWrap?.classList.remove('show');
-    if (physWrap) physWrap.innerHTML = '';
+    if (physWrap) { physWrap.className = ''; physWrap.innerHTML = ''; }
     $('#canvas').style.display = '';
     $('#hud').style.display = '';
     $('#legend').style.display = '';
   };
+  if (c.level === 'synth' || c.level === 'cts' || c.level === 'sta') {
+    clearTimeout(slow);
+    showOverlay('');
+    try {
+      $('#canvas').style.display = 'none';
+      $('#hud').style.display = 'none';
+      $('#legend').style.display = 'none';
+      physWrap.className = 'show';
+      if (S.physInstance) { S.physInstance.destroy(); S.physInstance = null; }
+      if (c.level === 'synth') {
+        mountSynthView(physWrap, S.design?.summary, c.module, {
+          onNavigateStage: (st) => setLevel(st),
+          onSelectModule: (m) => { S.stack = [{ module: m, level: 'block', title: m }]; show({}); },
+        });
+      } else {
+        const baseLvl = (S.design?.summary?.stats?.[c.module]?.instances || 0) > 0 && c.level === 'cts' ? 'block' : 'rtl';
+        const v = await fetchView({ module: c.module, level: baseLvl, focus: undefined });
+        if (seq !== showSeq) return;
+        S.physInstance = c.level === 'cts'
+          ? mountCTSView(physWrap, v, S.design?.summary, c.module)
+          : mountSTAView(physWrap, v, c.module);
+      }
+      renderStats();
+    } catch (e) {
+      showOverlay(`<div class="msg"><h3>Couldn't build ${esc(c.level)} view</h3><p>${esc(e.message || e)}</p></div>`);
+    } finally {
+      if (seq === showSeq) S.busy = false;
+    }
+    return;
+  }
   if (c.level === 'floorplan' || c.level === 'layout3d') {
     clearTimeout(slow);
     showOverlay('');
@@ -767,7 +798,7 @@ async function show({ enterFrom, focusNode } = {}) {
       $('#canvas').style.display = 'none';
       $('#hud').style.display = 'none';
       $('#legend').style.display = 'none';
-      physWrap.classList.add('show');
+      physWrap.className = 'show';
       if (S.physInstance) { S.physInstance.destroy(); S.physInstance = null; }
       S.physInstance = mountPhysicalView(physWrap, data, {
         mode: c.level,

@@ -210,6 +210,48 @@ svg#canvas { width: 100%; height: 100%; display: block; user-select: none; }
 .phys-stats { position: absolute; left: 10px; bottom: 10px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 4px 9px; font-size: 11px; color: var(--fg2); box-shadow: 0 2px 10px rgba(0,0,0,.08); max-width: calc(100% - 20px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; z-index: 2; }
 .lvl-floorplan { background: #e0f2fe; color: #0369a1; }
 .lvl-layout3d { background: #f3e8ff; color: #7e22ce; }
+.lvl-synth { background: #dcfce7; color: #166534; }
+.lvl-cts { background: #ffedd5; color: #9a3412; }
+.lvl-sta { background: #fee2e2; color: #991b1b; }
+.flow-wrap { overflow: auto; padding: 14px; background: var(--bg); }
+.flow-inner { display: flex; flex-direction: column; gap: 14px; max-width: 1180px; margin: 0 auto; min-height: calc(100% - 8px); }
+.flow-section h3 { margin: 0 0 8px; font-size: 13px; }
+.flow-stepper { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 6px; }
+.flow-step { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 10px; background: var(--bg2); border: 1px solid var(--border); border-radius: 8px; text-align: left; }
+.flow-step:hover { border-color: var(--accent); background: var(--accent-bg); }
+.flow-step.active { border-color: var(--accent); background: var(--accent-bg); }
+.fs-label { font-weight: 650; font-size: 12px; color: var(--fg); }
+.fs-tool { font-size: 10px; color: var(--accent); font-weight: 600; }
+.fs-desc { font-size: 10px; color: var(--fg3); }
+.flow-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
+.kpi { background: var(--bg2); border: 1px solid var(--border2); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+.k-val { font-size: 17px; font-weight: 700; color: var(--fg); }
+.k-lbl { font-size: 10.5px; color: var(--fg3); }
+.flow-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
+.flow-card { background: var(--bg2); border: 1px solid var(--border2); border-radius: 8px; padding: 12px; }
+.flow-card h4 { margin: 0 0 10px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--fg3); }
+.bar-chart { display: flex; flex-direction: column; gap: 7px; }
+.bc-row { display: grid; grid-template-columns: 76px 1fr 38px; align-items: center; gap: 8px; font-size: 11px; }
+.bc-lbl { color: var(--fg2); }
+.bc-val { text-align: right; font-weight: 600; }
+.bc-track { height: 8px; background: var(--bg3); border-radius: 4px; overflow: hidden; }
+.bc-fill { height: 100%; background: var(--accent); border-radius: 4px; transition: width .2s; }
+.flow-table-wrap { max-height: 280px; overflow: auto; }
+.flow-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+.flow-table th, .flow-table td { padding: 5px 7px; border-bottom: 1px solid var(--border2); text-align: left; }
+.flow-table th { color: var(--fg3); font-weight: 600; position: sticky; top: 0; background: var(--bg2); }
+.flow-table tr.cur { background: var(--accent-bg); }
+.flow-table tr[data-mod]:hover { background: var(--bg3); cursor: pointer; }
+.flow-table td.link { color: var(--accent); font-weight: 550; }
+.flow-toolbar { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; background: var(--bg2); border: 1px solid var(--border2); border-radius: 8px; padding: 8px 12px; }
+.flow-toolbar label { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--fg2); }
+.flow-canvas-box { flex: 1; min-height: 360px; border: 1px solid var(--border2); border-radius: 8px; overflow: hidden; }
+.flow-canvas-box canvas { width: 100%; height: 100%; display: block; }
+.sta-paths { display: flex; flex-direction: column; gap: 8px; }
+.sta-row { padding: 6px 8px; border-radius: 6px; border: 1px solid transparent; cursor: pointer; }
+.sta-row:hover { background: var(--bg3); }
+.sta-row.sel { background: var(--accent-bg); border-color: var(--accent); }
+.sta-row-top { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; margin-bottom: 4px; }
 </style>
 </head>
 <body>
@@ -237,8 +279,11 @@ svg#canvas { width: 100%; height: 100%; display: block; user-select: none; }
       <button data-l="block" title="Sub-modules and logic clouds (1)">Block</button>
       <button data-l="rtl" title="Word-level operators and registers (2)">RTL</button>
       <button data-l="gate" title="Bit-level gates (3)">Gate</button>
-      <button data-l="floorplan" title="2D Floorplan / GDSII layout (4)">Floorplan</button>
-      <button data-l="layout3d" title="3D Layer Stack / GDSII view (5)">3D Layout</button>
+      <button data-l="synth" title="Synthesis QoR, area, power & full OSS flow (4)">Synth</button>
+      <button data-l="floorplan" title="2D Floorplan / GDSII layout (5)">Floorplan</button>
+      <button data-l="cts" title="Clock Tree Synthesis visualizer (6)">CTS</button>
+      <button data-l="sta" title="Static Timing Analysis critical paths (7)">STA</button>
+      <button data-l="layout3d" title="3D Layer Stack / GDSII view (8)">3D</button>
     </div>
     <input id="search" type="text" placeholder="Find…" spellcheck="false" />
   </div>
@@ -291,6 +336,6 @@ svg#canvas { width: 100%; height: 100%; display: block; user-select: none; }
     </div>
   </div>
 </div>
-<script type="module" src="dist/app.js?v=my9nt7yt"></script>
+<script type="module" src="dist/app.js?v=my9ogrnl"></script>
 </body>
 </html>

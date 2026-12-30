@@ -213,6 +213,15 @@ svg#canvas { width: 100%; height: 100%; display: block; user-select: none; }
 .lvl-synth { background: #dcfce7; color: #166534; }
 .lvl-cts { background: #ffedd5; color: #9a3412; }
 .lvl-sta { background: #fee2e2; color: #991b1b; }
+.lvl-lint { background: #fef9c3; color: #854d0e; }
+.lvl-wave { background: #cffafe; color: #155e75; }
+.edge.fanin .wire { stroke: #06b6d4 !important; stroke-width: 2.3; }
+.edge.fanout .wire { stroke: #f97316 !important; stroke-width: 2.3; }
+.flow-banner { background: var(--accent-bg); border: 1px solid var(--accent); border-radius: 7px; padding: 7px 11px; font-size: 11.5px; color: var(--fg); }
+.sta-hist { display: flex; align-items: flex-end; gap: 6px; height: 68px; padding-top: 8px; }
+.sh-col { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 9.5px; color: var(--fg3); }
+.sh-bar { width: 100%; border-radius: 3px 3px 0 0; min-height: 3px; }
+.sta-pre { margin: 0; padding: 10px; background: var(--bg); border: 1px solid var(--border2); border-radius: 6px; font-family: ui-monospace, Menlo, monospace; font-size: 10.5px; line-height: 1.45; overflow: auto; max-height: 400px; color: var(--fg); }
 .flow-wrap { overflow: auto; padding: 14px; background: var(--bg); }
 .flow-inner { display: flex; flex-direction: column; gap: 14px; max-width: 1180px; margin: 0 auto; min-height: calc(100% - 8px); }
 .flow-section h3 { margin: 0 0 8px; font-size: 13px; }
@@ -279,11 +288,13 @@ svg#canvas { width: 100%; height: 100%; display: block; user-select: none; }
       <button data-l="block" title="Sub-modules and logic clouds (1)">Block</button>
       <button data-l="rtl" title="Word-level operators and registers (2)">RTL</button>
       <button data-l="gate" title="Bit-level gates (3)">Gate</button>
-      <button data-l="synth" title="Synthesis QoR, area, power & full OSS flow (4)">Synth</button>
-      <button data-l="floorplan" title="2D Floorplan / GDSII layout (5)">Floorplan</button>
-      <button data-l="cts" title="Clock Tree Synthesis visualizer (6)">CTS</button>
-      <button data-l="sta" title="Static Timing Analysis critical paths (7)">STA</button>
-      <button data-l="layout3d" title="3D Layer Stack / GDSII view (8)">3D</button>
+      <button data-l="lint" title="Structural Lint, DRC & CDC checks (4)">Lint</button>
+      <button data-l="wave" title="Gate-level Simulator & VCD Waveform Viewer (5)">Wave</button>
+      <button data-l="synth" title="Synthesis QoR, PDK area/power & OpenLane/SDC export (6)">QoR</button>
+      <button data-l="floorplan" title="2D Floorplan / GDSII / DEF layout & ruler (7)">Floorplan</button>
+      <button data-l="cts" title="Clock Tree Synthesis & clock domains (8)">CTS</button>
+      <button data-l="sta" title="Static Timing Analysis, SDC & OpenSTA report (9)">STA</button>
+      <button data-l="layout3d" title="3D Layer Stack / GDSII / DEF viewer (0)">3D</button>
     </div>
     <input id="search" type="text" placeholder="Find…" spellcheck="false" />
   </div>
@@ -300,6 +311,8 @@ svg#canvas { width: 100%; height: 100%; display: block; user-select: none; }
         <button id="zout" title="Zoom out">−</button>
         <button id="zfit" title="Fit (F)">⤢</button>
         <button id="zup" title="Up one level (Backspace)">↥</button>
+        <button id="zrelayout" title="Reset manual node positions">↺</button>
+        <button id="zsvg" title="Export schematic as SVG">SVG</button>
       </div>
     </div>
     <div id="details" class="hidden"></div>
@@ -336,6 +349,6 @@ svg#canvas { width: 100%; height: 100%; display: block; user-select: none; }
     </div>
   </div>
 </div>
-<script type="module" src="dist/app.js?v=my9ouilh"></script>
+<script type="module" src="dist/app.js?v=my9pvj98"></script>
 </body>
 </html>

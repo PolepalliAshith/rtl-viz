@@ -1,8 +1,10 @@
 // RTL Viewer — zoomable schematic: block -> RTL -> gate.
 import { localCall, setFiles, getFiles, EXAMPLES, setProgressCallback } from './browser-engine.js';
 import ELK from 'elkjs/lib/elk.bundled.js';
-import { parseGDS, buildPhysicalFromNetlist, mountPhysicalView } from './physical-view.js';
-import { mountSynthView, mountCTSView, mountSTAView } from './flow-views.js';
+import { parseGDS, parseDEF, buildPhysicalFromNetlist, mountPhysicalView } from './physical-view.js';
+import { mountSynthView, mountLintView, mountCTSView, mountSTAView } from './flow-views.js';
+import { parseVCD, mountWaveView } from './wave-view.js';
+import { exportVCD } from './sim.mjs';
 
 const $ = (s) => document.querySelector(s);
 const NS = 'http://www.w3.org/2000/svg';
@@ -23,7 +25,11 @@ const S = {
   diveCharge: 0,
   upCharge: 0,
   busy: false,
-  gds: null,
+  pdkId: 'sky130',
+  utilPct: 65,
+  sdcText: '',
+  physData: null,
+  vcdData: null,
   physInstance: null,
 };
 
@@ -267,6 +273,23 @@ async function layoutView(v) {
   }
   const routes = new Map();
   for (const e of res.edges || []) routes.set(e.id, e.sections || []);
+  // Re-anchor edge endpoints if input/output columns shifted horizontally
+  for (const e of v.edges) {
+    const secs = routes.get(e.id);
+    if (!secs?.length) continue;
+    const sp = pos.get(e.src);
+    const dp = pos.get(e.dst);
+    const sPort = portAbsPos(sp, e.srcPin, true);
+    const dPort = portAbsPos(dp, e.dstPin, false);
+    const first = secs[0];
+    const last = secs[secs.length - 1];
+    if (Math.abs(first.startPoint.x - sPort.x) > 0.5 || Math.abs(first.startPoint.y - sPort.y) > 0.5) {
+      first.startPoint = { x: sPort.x, y: sPort.y };
+    }
+    if (Math.abs(last.endPoint.x - dPort.x) > 0.5 || Math.abs(last.endPoint.y - dPort.y) > 0.5) {
+      last.endPoint = { x: dPort.x, y: dPort.y };
+    }
+  }
   return { pos, routes, width: res.width, height: res.height };
 }
 
@@ -544,6 +567,7 @@ function canDive(n) {
 
 let wheelIdle;
 wrap.addEventListener('wheel', (ev) => {
+  if (ev.target.closest?.('#physWrap')) return;
   ev.preventDefault();
   if (S.busy || !S.layout) return;
   const cooling = Date.now() < (S.coolUntil || 0);
@@ -590,7 +614,7 @@ function ringOff() { document.getElementById('diveRing')?.remove(); }
 
 let drag = null;
 wrap.addEventListener('pointerdown', (ev) => {
-  if (ev.button !== 0) return;
+  if (ev.button !== 0 || ev.target.closest?.('#physWrap')) return;
   const nodeEl = ev.target.closest?.('.node');
   if (nodeEl && S.layout?.pos?.has(nodeEl.dataset.id)) {
     const id = nodeEl.dataset.id;
@@ -652,9 +676,11 @@ wrap.addEventListener('pointerup', (ev) => {
 });
 let lastClick = { id: null, t: 0 };
 wrap.addEventListener('dblclick', (ev) => {
+  if (ev.target.closest?.('#physWrap')) return;
   if (!ev.target.closest?.('.node') && !ev.target.closest?.('#overlay .msg')) fitAll(true);
 });
 wrap.addEventListener('pointerover', (ev) => {
+  if (ev.target.closest?.('#physWrap')) return;
   const nodeEl = ev.target.closest?.('.node');
   if (!nodeEl || S.sel) return;
   const id = nodeEl.dataset.id;
@@ -669,16 +695,47 @@ $('#zin').onclick = () => { const r = wrap.getBoundingClientRect(); zoomAt(r.wid
 $('#zout').onclick = () => { const r = wrap.getBoundingClientRect(); zoomAt(r.width / 2, r.height / 2, 1 / 1.3); };
 $('#zfit').onclick = () => fitAll(true);
 $('#zup').onclick = () => goUp();
+$('#zrelayout').onclick = () => { if (S.view && !S.busy) show({}); };
+$('#zsvg').onclick = () => {
+  const svgEl = $('#canvas');
+  if (!svgEl || !S.layout) return;
+  const clone = svgEl.cloneNode(true);
+  clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  const vp = clone.querySelector('#viewport');
+  const pad = 24;
+  const w = Math.ceil((S.layout.width || 800) + pad * 2);
+  const h = Math.ceil((S.layout.height || 600) + pad * 2);
+  clone.setAttribute('width', String(w));
+  clone.setAttribute('height', String(h));
+  clone.setAttribute('viewBox', `${-pad} ${-pad} ${w} ${h}`);
+  if (vp) vp.setAttribute('transform', 'translate(0,0) scale(1)');
+  const styleTag = document.createElementNS(NS, 'style');
+  const css = [...document.querySelectorAll('style')].map((s) => s.textContent).join('\n');
+  styleTag.textContent = css;
+  clone.insertBefore(styleTag, clone.firstChild);
+  const bg = document.createElementNS(NS, 'rect');
+  bg.setAttribute('x', String(-pad)); bg.setAttribute('y', String(-pad));
+  bg.setAttribute('width', String(w)); bg.setAttribute('height', String(h));
+  bg.setAttribute('fill', getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#ffffff');
+  clone.insertBefore(bg, vp);
+  const blob = new Blob([new XMLSerializer().serializeToString(clone)], { type: 'image/svg+xml' });
+  const a = document.createElement('a');
+  a.download = `${cur()?.module || 'schematic'}_${cur()?.level || 'block'}.svg`;
+  a.href = URL.createObjectURL(blob);
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
 $('#treeBtn').onclick = () => $('#tree').classList.toggle('hidden');
 window.addEventListener('keydown', (ev) => {
-  if (ev.target.tagName === 'INPUT') return;
+  if (ev.target.tagName === 'INPUT' || ev.target.tagName === 'TEXTAREA' || ev.target.tagName === 'SELECT') return;
   if (ev.key === 'f' || ev.key === 'F') fitAll(true);
   else if (ev.key === 'Backspace' || ev.key === 'u') goUp();
   else if (ev.key === 'Escape') select(null);
   else if (ev.key === 'Enter' && S.sel) { const n = S.view.nodes.find((x) => x.id === S.sel); if (canDive(n)) dive(n); }
   else if (ev.key === '1') setLevel('block'); else if (ev.key === '2') setLevel('rtl'); else if (ev.key === '3') setLevel('gate');
-  else if (ev.key === '4') setLevel('synth'); else if (ev.key === '5') setLevel('floorplan');
-  else if (ev.key === '6') setLevel('cts'); else if (ev.key === '7') setLevel('sta'); else if (ev.key === '8') setLevel('layout3d');
+  else if (ev.key === '4') setLevel('lint'); else if (ev.key === '5') setLevel('wave'); else if (ev.key === '6') setLevel('synth');
+  else if (ev.key === '7') setLevel('floorplan'); else if (ev.key === '8') setLevel('cts'); else if (ev.key === '9') setLevel('sta');
+  else if (ev.key === '0') setLevel('layout3d');
 });
 window.addEventListener('resize', () => { if (S.layout) fitAll(); });
 
@@ -754,7 +811,7 @@ async function show({ enterFrom, focusNode } = {}) {
     $('#hud').style.display = '';
     $('#legend').style.display = '';
   };
-  if (c.level === 'synth' || c.level === 'cts' || c.level === 'sta') {
+  if (c.level === 'synth' || c.level === 'lint' || c.level === 'wave' || c.level === 'cts' || c.level === 'sta') {
     clearTimeout(slow);
     showOverlay('');
     try {
@@ -764,17 +821,87 @@ async function show({ enterFrom, focusNode } = {}) {
       physWrap.className = 'show';
       if (S.physInstance) { S.physInstance.destroy(); S.physInstance = null; }
       if (c.level === 'synth') {
-        mountSynthView(physWrap, S.design?.summary, c.module, {
+        S.physInstance = mountSynthView(physWrap, S.design?.summary, c.module, {
+          pdkId: S.pdkId,
+          utilPct: S.utilPct,
+          files: S.design?.files || [],
+          onChangePDK: (pdkId, utilPct) => { S.pdkId = pdkId; S.utilPct = utilPct; },
           onNavigateStage: (st) => setLevel(st),
           onSelectModule: (m) => { S.stack = [{ module: m, level: 'block', title: m }]; show({}); },
         });
+      } else if (c.level === 'wave') {
+        const runSim = async (mode = 'mixed') => {
+          const d = S.design;
+          const sc = await callTool('rtl_simulate', {
+            path: d.path,
+            top: d.options?.top || undefined,
+            include_testbenches: d.options?.includeTestbenches || undefined,
+            defines: d.options?.defines || undefined,
+            module: c.module,
+            mode,
+            cycles: 16,
+          });
+          S.vcdData = null;
+          if (S.physInstance) { S.physInstance.destroy(); S.physInstance = null; }
+          S.physInstance = mountWaveView(physWrap, sc.wave, {
+            onUploadVCD: (txt, name) => {
+              try { S.vcdData = parseVCD(txt, name); hint(`Loaded VCD: ${name}`, 2400); show({}); }
+              catch (err) { hint(`VCD parse failed: ${err.message}`, 3600); }
+            },
+            onRunSim: (m) => runSim(m),
+            onExportVCD: (w) => {
+              const blob = new Blob([exportVCD(w)], { type: 'text/plain' });
+              const a = document.createElement('a');
+              a.download = `${c.module}.vcd`;
+              a.href = URL.createObjectURL(blob);
+              a.click();
+              setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+            },
+          });
+        };
+        if (S.vcdData) {
+          S.physInstance = mountWaveView(physWrap, S.vcdData, {
+            onUploadVCD: (txt, name) => {
+              try { S.vcdData = parseVCD(txt, name); hint(`Loaded VCD: ${name}`, 2400); show({}); }
+              catch (err) { hint(`VCD parse failed: ${err.message}`, 3600); }
+            },
+            onRunSim: (m) => runSim(m),
+            onExportVCD: (w) => {
+              const blob = new Blob([exportVCD(w)], { type: 'text/plain' });
+              const a = document.createElement('a');
+              a.download = `${c.module}.vcd`;
+              a.href = URL.createObjectURL(blob);
+              a.click();
+              setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+            },
+          });
+        } else {
+          await runSim('mixed');
+        }
       } else {
         const baseLvl = (S.design?.summary?.stats?.[c.module]?.instances || 0) > 0 && c.level === 'cts' ? 'block' : 'rtl';
         const v = await fetchView({ module: c.module, level: baseLvl, focus: undefined });
         if (seq !== showSeq) return;
-        S.physInstance = c.level === 'cts'
-          ? mountCTSView(physWrap, v, S.design?.summary, c.module)
-          : mountSTAView(physWrap, v, c.module);
+        if (c.level === 'lint') {
+          S.physInstance = mountLintView(physWrap, v, S.design?.summary, c.module, S.design?.warnings || [], {
+            onLocateNode: (nodeId) => {
+              S.stack[S.stack.length - 1] = { ...c, level: 'rtl', focus: undefined, highlight: [nodeId] };
+              show({ focusNode: nodeId });
+            },
+          });
+        } else if (c.level === 'cts') {
+          S.physInstance = mountCTSView(physWrap, v, S.design?.summary, c.module, { pdkId: S.pdkId });
+        } else {
+          S.physInstance = mountSTAView(physWrap, v, c.module, {
+            pdkId: S.pdkId,
+            sdcText: S.sdcText,
+            onUpdateSDC: (t) => { S.sdcText = t; },
+            onHighlightPath: (pathIds) => {
+              S.stack[S.stack.length - 1] = { ...c, level: 'rtl', focus: undefined, highlight: pathIds };
+              show({});
+            },
+          });
+        }
       }
       renderStats();
     } catch (e) {
@@ -788,12 +915,12 @@ async function show({ enterFrom, focusNode } = {}) {
     clearTimeout(slow);
     showOverlay('');
     try {
-      let data = S.gds;
+      let data = S.physData;
       if (!data) {
         const baseLvl = (S.design?.summary?.stats?.[c.module]?.instances || 0) > 0 ? 'block' : 'rtl';
         const v = await fetchView({ module: c.module, level: baseLvl, focus: undefined });
         if (seq !== showSeq) return;
-        data = buildPhysicalFromNetlist(v, S.design?.summary, c.module);
+        data = buildPhysicalFromNetlist(v, S.design?.summary, c.module, { pdkId: S.pdkId, utilPct: S.utilPct });
       }
       $('#canvas').style.display = 'none';
       $('#hud').style.display = 'none';
@@ -802,16 +929,16 @@ async function show({ enterFrom, focusNode } = {}) {
       if (S.physInstance) { S.physInstance.destroy(); S.physInstance = null; }
       S.physInstance = mountPhysicalView(physWrap, data, {
         mode: c.level,
-        onUploadGDS: (buf, name) => {
+        onUploadPhysical: (kind, payload, name) => {
           try {
-            S.gds = parseGDS(buf);
-            hint(`Loaded GDSII: ${name} (${S.gds.layers.length} layers)`, 2600);
+            S.physData = kind === 'def' ? parseDEF(payload, S.pdkId) : parseGDS(payload, S.pdkId);
+            hint(`Loaded ${kind.toUpperCase()}: ${name} (${S.physData.layers.length} layers)`, 2600);
             show({});
           } catch (err) {
-            hint(`GDS parse failed: ${err.message}`, 3600);
+            hint(`${kind.toUpperCase()} parse failed: ${err.message}`, 3600);
           }
         },
-        onClearGDS: () => { S.gds = null; show({}); },
+        onClearPhysical: () => { S.physData = null; show({}); },
       });
       renderStats();
     } catch (e) {
@@ -946,13 +1073,39 @@ function renderTree() {
 function select(id, silent) {
   S.sel = id;
   document.querySelectorAll('.node.sel').forEach((g) => g.classList.remove('sel'));
-  document.querySelectorAll('.edge.hl').forEach((g) => g.classList.remove('hl'));
+  document.querySelectorAll('.edge.hl, .edge.fanin, .edge.fanout').forEach((g) => g.classList.remove('hl', 'fanin', 'fanout'));
   const det = $('#details');
-  if (!id) { det.classList.add('hidden'); if (!silent && S.layout) {} return; }
+  if (!id) { det.classList.add('hidden'); return; }
   const g = document.querySelector(`.node[data-id="${CSS.escape(id)}"]`);
   g?.classList.add('sel');
+  // Upstream fan-in (cyan) & downstream fan-out (orange) cone tracing
+  const edges = S.view?.edges || [];
+  const fanInEdges = new Set();
+  const fanOutEdges = new Set();
+  const seenIn = new Set([id]), qIn = [id];
+  while (qIn.length && seenIn.size < 80) {
+    const u = qIn.shift();
+    for (const e of edges) {
+      if (e.dst === u) {
+        fanInEdges.add(e.id);
+        if (!seenIn.has(e.src)) { seenIn.add(e.src); qIn.push(e.src); }
+      }
+    }
+  }
+  const seenOut = new Set([id]), qOut = [id];
+  while (qOut.length && seenOut.size < 80) {
+    const u = qOut.shift();
+    for (const e of edges) {
+      if (e.src === u) {
+        fanOutEdges.add(e.id);
+        if (!seenOut.has(e.dst)) { seenOut.add(e.dst); qOut.push(e.dst); }
+      }
+    }
+  }
   document.querySelectorAll('.edge').forEach((e) => {
     if (e.dataset.s === id || e.dataset.d === id) e.classList.add('hl');
+    else if (fanInEdges.has(e.dataset.id)) e.classList.add('fanin');
+    else if (fanOutEdges.has(e.dataset.id)) e.classList.add('fanout');
   });
   const n = S.view.nodes.find((x) => x.id === id);
   if (n) showDetails(n);

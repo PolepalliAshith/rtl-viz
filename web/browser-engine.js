@@ -1,6 +1,7 @@
 // 100% client-side RTL engine: delegates Yosys WASM elaboration to a Web Worker
 // so the UI thread stays responsive and can cancel/timeout runaway designs.
 import { buildView, summarize } from './graph.mjs';
+import { simulateGateNetlist } from './sim.mjs';
 
 export const EXAMPLES = {
   '16-bit Ripple Adder': {
@@ -158,6 +159,14 @@ export async function localCall(name, args = {}) {
     if (name === 'rtl_get_view') {
       if (!currentSession) throw new Error('No design loaded.');
       return { structuredContent: { view: buildView(currentSession, { module: args.module, level: args.level, focus: args.focus }) } };
+    }
+    if (name === 'rtl_simulate') {
+      if (!currentSession) throw new Error('No design loaded.');
+      const wave = simulateGateNetlist(currentSession.gate, args.module || currentSession.top, {
+        mode: args.mode || 'mixed',
+        cycles: Math.min(64, Math.max(4, args.cycles || 16)),
+      });
+      return { structuredContent: { wave } };
     }
     if (name === 'rtl_read_source') {
       const text = currentFiles[args.file];

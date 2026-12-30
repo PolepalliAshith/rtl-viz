@@ -22,7 +22,7 @@ const OSS_PIPELINE = [
 // ------------------------------------------------------------------ 1. Synthesis & Flow Overview
 export function mountSynthView(container, summary, modName, { onNavigateStage, onSelectModule } = {}) {
   container.innerHTML = '';
-  container.className = 'flow-wrap';
+  container.classList.add('show', 'flow-wrap');
 
   const stats = summary?.stats || {};
   const mstat = stats[modName] || { gates: 0, flops: 0, instances: 0, rtlCells: 0, types: {} };
@@ -122,7 +122,7 @@ export function mountSynthView(container, summary, modName, { onNavigateStage, o
 // ------------------------------------------------------------------ 2. CTS — Clock Tree Synthesis Visualizer
 export function mountCTSView(container, view, summary, modName) {
   container.innerHTML = '';
-  container.className = 'flow-wrap';
+  container.classList.add('show', 'flow-wrap');
 
   const mstat = summary?.stats?.[modName] || { gates: 0, flops: 0 };
   const sinkCount = Math.max(4, mstat.flops || view?.nodes?.filter((n) => n.seq || isSeq(n.type)).length || 8);
@@ -278,7 +278,7 @@ const CELL_DELAY_PS = (n) => {
 
 export function mountSTAView(container, view, modName) {
   container.innerHTML = '';
-  container.className = 'flow-wrap';
+  container.classList.add('show', 'flow-wrap');
 
   const nodes = view?.nodes || [];
   const edges = view?.edges || [];
@@ -314,12 +314,12 @@ export function mountSTAView(container, view, modName) {
     return res;
   };
 
-  const starts = nodes.filter((n) => n.kind === 'in' || n.seq || isSeq(n.type));
+  const starts = nodes.filter((n) => n.kind === 'in' || n.kind === 'stub_in' || n.seq || isSeq(n.type));
   const paths = starts
     .map((s) => dfs(s.id, new Set()))
     .filter((p) => p.path.length > 1)
     .sort((a, b) => b.delay - a.delay)
-    .slice(0, 10);
+    .slice(0, 12);
 
   const worstDelay = paths[0]?.delay || 200;
   let clkPeriodPs = Math.max(500, Math.ceil((worstDelay * 1.15) / 100) * 100);

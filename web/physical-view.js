@@ -398,9 +398,11 @@ export function buildPhysicalFromNetlist(view, summary, modName) {
 // ------------------------------------------------------------------ interactive canvas renderer
 export function mountPhysicalView(container, data, { mode = 'layout3d', onUploadGDS, onClearGDS } = {}) {
   container.innerHTML = '';
-  container.style.position = 'relative';
-  container.style.width = '100%';
-  container.style.height = '100%';
+  container.classList.remove('flow-wrap');
+  container.classList.add('show');
+  container.style.position = '';
+  container.style.width = '';
+  container.style.height = '';
 
   const canvas = document.createElement('canvas');
   canvas.style.width = '100%';
@@ -526,7 +528,7 @@ export function mountPhysicalView(container, data, { mode = 'layout3d', onUpload
       const ry = px * sinY + py * cosY;
       const ry2 = ry * cosP - pz * sinP;
       const rz2 = ry * sinP + pz * cosP;
-      const persp = 1 / (1 + ry2 / 340);
+      const persp = 1 / Math.max(0.35, 1 + ry2 / 340);
       return [ox + rx * scale * persp, oy - rz2 * scale * persp, ry2];
     };
 
@@ -651,6 +653,7 @@ export function mountPhysicalView(container, data, { mode = 'layout3d', onUpload
   const ro = new ResizeObserver(() => draw());
   ro.observe(container);
   draw();
+  requestAnimationFrame(() => draw());
 
   return {
     destroy() {

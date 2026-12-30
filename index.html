@@ -196,6 +196,20 @@ svg#canvas { width: 100%; height: 100%; display: block; user-select: none; }
 .node { cursor: grab; }
 .node.dragging { cursor: grabbing; }
 .diveRing { fill: none; stroke: var(--hl); stroke-width: 3; }
+#physWrap { position: absolute; inset: 0; display: none; background: var(--bg); z-index: 5; }
+#physWrap.show { display: block; }
+.phys-bar { position: absolute; top: 10px; left: 10px; display: flex; gap: 6px; align-items: center; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 5px 8px; box-shadow: 0 4px 16px rgba(0,0,0,.1); flex-wrap: wrap; z-index: 2; }
+.phys-btn { display: inline-flex; align-items: center; gap: 4px; background: var(--bg2); border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; cursor: pointer; font-size: 11px; white-space: nowrap; }
+.phys-btn:hover { background: var(--bg3); }
+.phys-btn.on { background: var(--accent); color: #fff; border-color: transparent; }
+.phys-ctrl { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--fg2); padding: 0 4px; }
+.phys-ctrl input[type=range] { width: 78px; accent-color: var(--accent); }
+.phys-layers { position: absolute; top: 10px; right: 10px; display: flex; flex-direction: column; gap: 4px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; box-shadow: 0 4px 16px rgba(0,0,0,.1); max-height: calc(100% - 60px); overflow: auto; z-index: 2; }
+.phys-layer-chip { display: flex; align-items: center; gap: 6px; font-size: 11px; cursor: pointer; white-space: nowrap; color: var(--fg); }
+.phys-layer-chip span { width: 10px; height: 10px; border-radius: 2px; display: inline-block; flex-shrink: 0; }
+.phys-stats { position: absolute; left: 10px; bottom: 10px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 4px 9px; font-size: 11px; color: var(--fg2); box-shadow: 0 2px 10px rgba(0,0,0,.08); max-width: calc(100% - 20px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; z-index: 2; }
+.lvl-floorplan { background: #e0f2fe; color: #0369a1; }
+.lvl-layout3d { background: #f3e8ff; color: #7e22ce; }
 </style>
 </head>
 <body>
@@ -220,9 +234,11 @@ svg#canvas { width: 100%; height: 100%; display: block; user-select: none; }
     <div id="crumbs"></div>
     <span id="stats"></span>
     <div class="seg" id="levels">
-      <button data-l="block" title="Sub-modules and logic clouds">Block</button>
-      <button data-l="rtl" title="Word-level operators and registers">RTL</button>
-      <button data-l="gate" title="Bit-level gates">Gate</button>
+      <button data-l="block" title="Sub-modules and logic clouds (1)">Block</button>
+      <button data-l="rtl" title="Word-level operators and registers (2)">RTL</button>
+      <button data-l="gate" title="Bit-level gates (3)">Gate</button>
+      <button data-l="floorplan" title="2D Floorplan / GDSII layout (4)">Floorplan</button>
+      <button data-l="layout3d" title="3D Layer Stack / GDSII view (5)">3D Layout</button>
     </div>
     <input id="search" type="text" placeholder="Find…" spellcheck="false" />
   </div>
@@ -230,6 +246,7 @@ svg#canvas { width: 100%; height: 100%; display: block; user-select: none; }
     <div id="tree"><h4>Hierarchy</h4><div id="treeBody"></div></div>
     <div id="canvasWrap">
       <svg id="canvas"><g id="viewport"></g></svg>
+      <div id="physWrap"></div>
       <div id="overlay"></div>
       <div id="hint"></div>
       <div id="legend"></div>
@@ -274,6 +291,6 @@ svg#canvas { width: 100%; height: 100%; display: block; user-select: none; }
     </div>
   </div>
 </div>
-<script type="module" src="dist/app.js?v=my18kfkj"></script>
+<script type="module" src="dist/app.js?v=my9nt7yt"></script>
 </body>
 </html>

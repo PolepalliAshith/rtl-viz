@@ -1,6 +1,7 @@
 // RTL Viewer — zoomable schematic: block -> RTL -> gate.
 import { localCall, setFiles, getFiles, EXAMPLES, setProgressCallback } from './browser-engine.js';
 import ELK from 'elkjs/lib/elk.bundled.js';
+import { parseGDS, buildPhysicalFromNetlist, mountPhysicalView } from './physical-view.js';
 
 const $ = (s) => document.querySelector(s);
 const NS = 'http://www.w3.org/2000/svg';
@@ -21,6 +22,8 @@ const S = {
   diveCharge: 0,
   upCharge: 0,
   busy: false,
+  gds: null,
+  physInstance: null,
 };
 
 // ------------------------------------------------------------------ host bridge (100% client-side)
@@ -673,6 +676,7 @@ window.addEventListener('keydown', (ev) => {
   else if (ev.key === 'Escape') select(null);
   else if (ev.key === 'Enter' && S.sel) { const n = S.view.nodes.find((x) => x.id === S.sel); if (canDive(n)) dive(n); }
   else if (ev.key === '1') setLevel('block'); else if (ev.key === '2') setLevel('rtl'); else if (ev.key === '3') setLevel('gate');
+  else if (ev.key === '4') setLevel('floorplan'); else if (ev.key === '5') setLevel('layout3d');
 });
 window.addEventListener('resize', () => { if (S.layout) fitAll(); });
 
@@ -740,6 +744,53 @@ async function show({ enterFrom, focusNode } = {}) {
   select(null, true);
   renderCrumbs(); renderLevels(); renderTree();
   const slow = setTimeout(() => showOverlay(`<div class="msg"><span class="spinner"></span>Laying out ${esc(c.module)} (${c.level})…</div>`), 250);
+  const physWrap = $('#physWrap');
+  const destroyPhys = () => {
+    if (S.physInstance) { S.physInstance.destroy(); S.physInstance = null; }
+    physWrap?.classList.remove('show');
+    if (physWrap) physWrap.innerHTML = '';
+    $('#canvas').style.display = '';
+    $('#hud').style.display = '';
+    $('#legend').style.display = '';
+  };
+  if (c.level === 'floorplan' || c.level === 'layout3d') {
+    clearTimeout(slow);
+    showOverlay('');
+    try {
+      let data = S.gds;
+      if (!data) {
+        const baseLvl = (S.design?.summary?.stats?.[c.module]?.instances || 0) > 0 ? 'block' : 'rtl';
+        const v = await fetchView({ module: c.module, level: baseLvl, focus: undefined });
+        if (seq !== showSeq) return;
+        data = buildPhysicalFromNetlist(v, S.design?.summary, c.module);
+      }
+      $('#canvas').style.display = 'none';
+      $('#hud').style.display = 'none';
+      $('#legend').style.display = 'none';
+      physWrap.classList.add('show');
+      if (S.physInstance) { S.physInstance.destroy(); S.physInstance = null; }
+      S.physInstance = mountPhysicalView(physWrap, data, {
+        mode: c.level,
+        onUploadGDS: (buf, name) => {
+          try {
+            S.gds = parseGDS(buf);
+            hint(`Loaded GDSII: ${name} (${S.gds.layers.length} layers)`, 2600);
+            show({});
+          } catch (err) {
+            hint(`GDS parse failed: ${err.message}`, 3600);
+          }
+        },
+        onClearGDS: () => { S.gds = null; show({}); },
+      });
+      renderStats();
+    } catch (e) {
+      showOverlay(`<div class="msg"><h3>Couldn't build physical view</h3><p>${esc(e.message || e)}</p></div>`);
+    } finally {
+      if (seq === showSeq) S.busy = false;
+    }
+    return;
+  }
+  destroyPhys();
   try {
     let v = await fetchView(c);
     if (seq !== showSeq) return;
